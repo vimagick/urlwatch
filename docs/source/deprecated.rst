@@ -4,6 +4,39 @@ Deprecated Features
 As features are deprecated and cleaned up, they are documented
 here with steps to update your configuration for replacements.
 
+``treat_new_as_changed`` job option (since 2.30)
+------------------------------------------------
+
+Job option ``treat_new_as_changed`` is replaced by reporter option ``report_new``.
+
+
+.. _aioxmpp-deprecated:
+
+XMPP reporter (since 2.30)
+--------------------------
+
+The latest ``aioxmpp`` release is from 2023-02-05. It still requires an old ``lxml``
+version (< 5.0.0), but those versions (tested with 4.9.4) are incompatible with
+newer Python versions (>= 3.13) and ``urlwatch`` requires ``lxml >= 5.0.0`` now.
+
+Among other things when building lxml from source, ``_PyInterpreterState_Get()`` was
+`removed in Python 3.13 <https://github.com/python/cpython/pull/106321>`__
+and old lxml versions still require it.
+
+The XMPP reporter is currently still kept available for users who need it, but without
+a replacement, the reporter is marked for removal in some future version (likely
+once Python 3.12's security support ends on 2028-10-31, as then there will be no
+supported Python version that still works with lxml < 5.0.0).
+
+``aioxmpp`` is still `maintained at Codeberg <https://codeberg.org/jssfr/aioxmpp>`__,
+but as its ``README`` says:
+
+    Notice: As of January 14th, 2024, aioxmpp entered a new mode of operation,
+    which hasn't been fully documented yet elsewhere. There will be no further
+    releases, until there are more contributors who stick around and care for the
+    maintenance and quality of the code. Maintaining it alone at the previous
+    quality level is something I simply cannot deliver anymore.
+
 
 ``networkidle0`` and ``networkidle2`` for ``wait_until`` in browser jobs (since 2.28)
 -------------------------------------------------------------------------------------

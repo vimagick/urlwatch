@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 #
 # This file is part of urlwatch (https://thp.io/2008/urlwatch/).
-# Copyright (c) 2008-2023 Thomas Perl <m@thp.io>
+# Copyright (c) 2008-2026 Thomas Perl <m@thp.io>
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -32,8 +32,8 @@ import logging
 import os
 
 from .handler import Report
-from .worker import run_jobs
 from .util import import_module_from_source
+from .worker import run_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,21 @@ class Urlwatch(object):
         if hasattr(self.urlwatch_config, 'migrate_urls'):
             self.urlwatch_config.migrate_cache(self)
 
+    def should_run(self, idx, job):
+        if not job.is_enabled():
+            return False
+
+        # Tag mode and tag(s) were specified
+        if self.urlwatch_config.tags and self.urlwatch_config.tag_set:
+            return job.matching_tags(self.urlwatch_config.tag_set)
+
+        # Index mode and index(es) were specified
+        if not self.urlwatch_config.tags and self.urlwatch_config.idx_set:
+            return idx in self.urlwatch_config.idx_set
+
+        # Either mode, and no jobs were specified
+        return True
+
     def check_directories(self):
         if not os.path.exists(self.urlwatch_config.config):
             self.config_storage.write_default_config(self.urlwatch_config.config)
@@ -92,7 +107,14 @@ class Urlwatch(object):
 
     def run_jobs(self):
         run_jobs(self)
+        self.report.finish()
+
+        if not self.report.reporters_enabled:
+            logger.warning('No reporters enabled.')
 
     def close(self):
-        self.report.finish()
+        for job_state in self.report.job_states:
+            if not job_state.reported_count:
+                logger.warning(f'Job {job_state.job.pretty_name()} was not reported on')
+
         self.cache_storage.close()

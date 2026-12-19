@@ -1,4 +1,4 @@
-name: Unit Tests
+name: Unit Tests and Linters
 
 on:
   push:
@@ -16,23 +16,25 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - '3.8'
-          - '3.9'
-          - '3.10'
           - '3.11'
           - '3.12'
+          - '3.13'
+          - '3.14'
+          - '3.15'
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
       run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential libpoppler-cpp-dev pkg-config tesseract-ocr
         python -m pip install --upgrade pip
-        python -m pip install --requirement requirements.txt
-        python -m pip install pycodestyle==2.6.0 pytest
-        sudo apt install -y build-essential libpoppler-cpp-dev pkg-config python3-dev tesseract-ocr
-        python -m pip install pdftotext docutils pygments pytesseract pillow jq
+        python -m pip install uv
+        uv sync --all-extras
     - name: Test with pytest
-      run: pytest -v
+      run: uv run pytest -v
+    - name: Lint with ruff
+      run: uv run ruff check -v .

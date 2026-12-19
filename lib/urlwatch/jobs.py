@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 #
 # This file is part of urlwatch (https://thp.io/2008/urlwatch/).
-# Copyright (c) 2008-2023 Thomas Perl <m@thp.io>
+# Copyright (c) 2008-2026 Thomas Perl <m@thp.io>
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -30,11 +30,13 @@
 
 import email.utils
 import hashlib
+import http
 import logging
 import os
 import re
 import subprocess
 import textwrap
+from typing import FrozenSet, Iterable, Optional, Set
 
 import requests
 from requests.packages.urllib3.exceptions import InsecureRequestWarning
@@ -42,7 +44,7 @@ from requests.packages.urllib3.exceptions import InsecureRequestWarning
 import urlwatch
 
 from .filters import FilterBase
-from .util import TrackSubClasses
+from .util import TrackSubClasses, should_ignore_http_code
 
 requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
 
@@ -74,6 +76,13 @@ class ShellError(Exception):
 class NotModifiedError(Exception):
     """Exception raised on HTTP 304 responses"""
     ...
+
+
+class BrowserHttpError(Exception):
+    """Exception raised on non-ok HTTP status codes returned by browser"""
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
 
 
 class JobBase(object, metaclass=TrackSubClasses):
@@ -190,13 +199,16 @@ class JobBase(object, metaclass=TrackSubClasses):
     def format_error(self, exception, tb):
         return tb
 
-    def ignore_error(self, exception):
+    def should_ignore_error(self, exception) -> bool:
         return False
 
 
 class Job(JobBase):
     __required__ = ()
-    __optional__ = ('name', 'filter', 'max_tries', 'diff_tool', 'compared_versions', 'diff_filter', 'treat_new_as_changed', 'user_visible_url')
+    __optional__ = ('name', 'filter', 'max_tries', 'diff_tool', 'compared_versions', 'diff_filter', 'enabled', 'user_visible_url', 'tags')
+
+    def matching_tags(self, tags: Iterable[str]) -> Set[str]:
+        return self.tags.intersection(tags)
 
     # determine if hyperlink "a" tag is used in HtmlReporter
     def location_is_url(self):
@@ -204,6 +216,22 @@ class Job(JobBase):
 
     def pretty_name(self):
         return self.name if self.name else self.get_location()
+
+    def is_enabled(self):
+        return self.enabled is None or self.enabled
+
+    @property
+    def tags(self) -> Optional[FrozenSet[str]]:
+        return self._tags
+
+    @tags.setter
+    def tags(self, value: Optional[Iterable[str]]):
+        if value is None:
+            self._tags = None
+        elif isinstance(value, str):
+            self._tags = frozenset([value])
+        else:
+            self._tags = frozenset(value)
 
 
 class ShellJob(Job):
@@ -258,9 +286,9 @@ class UrlJob(Job):
     __kind__ = 'url'
 
     __required__ = ('url',)
-    __optional__ = ('cookies', 'data', 'method', 'ssl_no_verify', 'ignore_cached', 'http_proxy', 'https_proxy',
-                    'headers', 'ignore_connection_errors', 'ignore_http_error_codes', 'encoding', 'timeout',
-                    'ignore_timeout_errors', 'ignore_too_many_redirects')
+    __optional__ = ('cookies', 'data', 'json', 'method', 'ssl_no_verify', 'ignore_cached', 'http_proxy',
+                    'https_proxy', 'headers', 'ignore_connection_errors', 'ignore_http_error_codes', 'encoding',
+                    'timeout', 'ignore_timeout_errors', 'ignore_too_many_redirects', 'ignore_incomplete_reads')
 
     CHARSET_RE = re.compile('text/(html|plain); charset=([^;]*)')
 
@@ -295,7 +323,10 @@ class UrlJob(Job):
         if self.data is not None:
             if self.method is None:
                 self.method = "POST"
-            headers['Content-type'] = 'application/x-www-form-urlencoded'
+            if self.json:
+                headers['Content-type'] = 'application/json'
+            else:
+                headers['Content-type'] = 'application/x-www-form-urlencoded'
             logger.info('Sending %s request to %s', self.method, self.url)
 
         if self.method is None:
@@ -325,7 +356,8 @@ class UrlJob(Job):
             timeout = self.timeout
 
         response = requests.request(url=self.url,
-                                    data=self.data,
+                                    data=None if self.json else self.data,
+                                    json=self.data if self.json else None,
                                     headers=headers,
                                     method=self.method,
                                     verify=(not self.ssl_no_verify),
@@ -379,25 +411,20 @@ class UrlJob(Job):
         if isinstance(exception, requests.exceptions.RequestException):
             # Instead of a full traceback, just show the HTTP error
             return str(exception)
-        return tb
+        return super().format_error(exception, tb)
 
-    def ignore_error(self, exception):
+    def should_ignore_error(self, exception) -> bool:
         if isinstance(exception, requests.exceptions.ConnectionError) and self.ignore_connection_errors:
             return True
         if isinstance(exception, requests.exceptions.Timeout) and self.ignore_timeout_errors:
             return True
         if isinstance(exception, requests.exceptions.TooManyRedirects) and self.ignore_too_many_redirects:
             return True
+        if isinstance(exception, requests.exceptions.ChunkedEncodingError) and self.ignore_incomplete_reads:
+            return True
         elif isinstance(exception, requests.exceptions.HTTPError):
             status_code = exception.response.status_code
-            ignored_codes = []
-            if isinstance(self.ignore_http_error_codes, int) and self.ignore_http_error_codes == status_code:
-                return True
-            elif isinstance(self.ignore_http_error_codes, str):
-                ignored_codes = [s.strip().lower() for s in self.ignore_http_error_codes.split(',')]
-            elif isinstance(self.ignore_http_error_codes, list):
-                ignored_codes = [str(s).strip().lower() for s in self.ignore_http_error_codes]
-            return str(status_code) in ignored_codes or '%sxx' % (status_code // 100) in ignored_codes
+            return should_ignore_http_code(status_code, self.ignore_http_error_codes)
         return False
 
 
@@ -408,7 +435,7 @@ class BrowserJob(Job):
 
     __required__ = ('navigate',)
 
-    __optional__ = ('wait_until', 'useragent', 'browser')
+    __optional__ = ('wait_until', 'wait_for', 'useragent', 'browser', 'executable_path', 'ignore_http_error_codes')
 
     def get_location(self):
         return self.user_visible_url or self.navigate
@@ -419,7 +446,10 @@ class BrowserJob(Job):
     def retrieve(self, job_state):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as playwright:
-            browser = playwright[self.browser or "chromium"].launch()
+            launch_kwargs = {}
+            if self.executable_path:
+                launch_kwargs['executable_path'] = self.executable_path
+            browser = playwright[self.browser or "chromium"].launch(**launch_kwargs)
             page = browser.new_page(user_agent=self.useragent)
 
             if self.wait_until in ('networkidle0', 'networkidle2'):
@@ -427,5 +457,24 @@ class BrowserJob(Job):
                 # Pyppetteer -> Playwright migration
                 self.wait_until = 'networkidle'
 
-            page.goto(self.navigate, wait_until=self.wait_until)
+            response = page.goto(self.navigate, wait_until=self.wait_until)
+            if not response.ok:
+                status = http.HTTPStatus(response.status)
+                raise BrowserHttpError(f'{status.value} {status.phrase}: {status.description}', status)
+
+            if self.wait_for:
+                locator = page.locator(self.wait_for)
+                locator.wait_for()
+
             return page.content()
+
+    def format_error(self, exception, tb):
+        if isinstance(exception, BrowserHttpError):
+            # A full traceback is not necessary for this type of error.
+            return str(exception)
+        return super().format_error(exception, tb)
+
+    def should_ignore_error(self, exception) -> bool:
+        if isinstance(exception, BrowserHttpError):
+            return should_ignore_http_code(exception.status.value, self.ignore_http_error_codes)
+        return False

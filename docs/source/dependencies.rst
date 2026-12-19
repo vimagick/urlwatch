@@ -10,12 +10,12 @@ additional packages -- however, those are not needed to run urlwatch.
 Mandatory Packages
 ------------------
 
--  Python 3.8 or newer
+-  Python 3.9 or newer
 -  `PyYAML <http://pyyaml.org/>`__
 -  `minidb <https://thp.io/2010/minidb/>`__
 -  `requests <http://python-requests.org/>`__
 -  `keyring <https://github.com/jaraco/keyring/>`__
--  `appdirs <https://github.com/ActiveState/appdirs>`__
+-  `platformdirs <https://github.com/platformdirs/platformdirs>`__
 -  `lxml <https://lxml.de>`__
 -  `cssselect <https://cssselect.readthedocs.io>`__
 
@@ -23,7 +23,7 @@ The dependencies can be installed with (add ``--user`` to install to ``$HOME``):
 
 ::
 
-    python3 -m pip install pyyaml minidb requests keyring appdirs lxml cssselect
+    python3 -m pip install pyyaml minidb requests keyring platformdirs lxml cssselect
 
 
 Optional Packages
@@ -51,7 +51,7 @@ Where ``<packagename>`` is one of the following:
 | `browser` job kind      | `playwright <https://github.com/microsoft/playwright-python>`__     |
 |                         | (since version 2.28)                                                |
 +-------------------------+---------------------------------------------------------------------+
-| Unit testing            | `pycodestyle <http://pycodestyle.pycqa.org/en/latest/>`__,          |
+| Unit testing            | `ruff <https://docs.astral.sh/ruff/>`__,                            |
 |                         | `docutils <https://docutils.sourceforge.io>`__,                     |
 +-------------------------+---------------------------------------------------------------------+
 | Documentation build     | `Sphinx <https://www.sphinx-doc.org/>`__                            |
@@ -70,7 +70,8 @@ Where ``<packagename>`` is one of the following:
 | `ocr` filter            | `pytesseract <https://github.com/madmaze/pytesseract>`__ and        |
 |                         | `Pillow <https://python-pillow.org>`__ and Tesseract OCR)           |
 +-------------------------+---------------------------------------------------------------------+
-| XMPP reporter           |`aioxmpp <https://github.com/horazont/aioxmpp>`__                    |
+| XMPP reporter           | `aioxmpp <https://github.com/horazont/aioxmpp>`__, but this only    |
+|                         | works with Python <= 3.12 (see :ref:`aioxmpp-deprecated`).          |
 +-------------------------+---------------------------------------------------------------------+
 | `jq` filter             | `jq <https://github.com/mwilliamson/jq.py>`__                       |
 +-------------------------+---------------------------------------------------------------------+

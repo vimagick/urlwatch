@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 #
 # This file is part of urlwatch (https://thp.io/2008/urlwatch/).
-# Copyright (c) 2008-2023 Thomas Perl <m@thp.io>
+# Copyright (c) 2008-2026 Thomas Perl <m@thp.io>
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -28,13 +28,13 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
+import importlib.machinery
+import importlib.util
 import logging
 import os
 import platform
-import subprocess
 import shlex
-import importlib.machinery
-import importlib.util
+import subprocess
 import sys
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ class TrackSubClasses(type):
 
     def __init__(cls, name, bases, namespace):
         for base in bases:
-            if base == object:
+            if base is object:
                 continue
 
             for attr in ('__required__', '__optional__'):
@@ -62,7 +62,7 @@ class TrackSubClasses(type):
                 setattr(cls, attr, new_value)
 
         for base in bases:
-            if base == object:
+            if base is object:
                 continue
 
             if hasattr(cls, '__kind__'):
@@ -138,3 +138,22 @@ def chunkstring(string, length, *, numbering=False):
         return ('{} ({}/{})'.format(part, i + 1, len(parts)) for i, part in enumerate(parts))
 
     return (string[i:length + i].strip() for i in range(0, len(string), length))
+
+
+def should_ignore_http_code(status_code, codes_to_ignore) -> bool:
+    """Returns True if the given HTTP status code should be ignored.
+
+    status_code: The integer HTTP status code in question.
+    codes_to_ignore: The list of status codes to ignore.  Can be a single code,
+      a list of codes, or a string of comma separated codes.  Code classes, e.g.
+      '4xx' are accepted.
+    """
+    ignored_codes = []
+    if isinstance(codes_to_ignore, int) and codes_to_ignore == status_code:
+        return True
+    elif isinstance(codes_to_ignore, str):
+        ignored_codes = [s.strip().lower() for s in codes_to_ignore.split(',')]
+    elif isinstance(codes_to_ignore, list):
+        ignored_codes = [str(s).strip().lower() for s in codes_to_ignore]
+    # Check for code class matches too, e.g. '4xx', '5xx'
+    return str(status_code) in ignored_codes or f'{status_code // 100}xx' in ignored_codes

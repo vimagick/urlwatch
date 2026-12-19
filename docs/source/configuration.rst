@@ -81,7 +81,7 @@ respective medium when they are enabled through the configuration file.
 In addition to the reporter-specific options, all reporters support these
 options:
 
-* ``enable``: *[bool]* Activate the reporter. (default: False)
+* ``enabled``: *[bool]* Activate the reporter. (default: False)
 * ``separate``: *[bool]* Send a report for each job rather than a combined
   report for all jobs. (default: False)
 
@@ -92,7 +92,8 @@ settings will apply to all descendent reporters:
 
 .. note::
    Setting the `email` reporter's `html` option to `true` will cause it to
-   inherit from the `html` configuration.
+   inherit from the `html` configuration. The mailgun reporter uses HTML
+   e-mails by default.
 
 Here is an example configuration that reports on standard
 output in color, as well as HTML e-mail using ``sendmail``:
@@ -166,3 +167,26 @@ See :ref:`jobs` about the different job kinds and what the possible keys are.
     :manpage:`urlwatch-intro(7)`,
     :manpage:`urlwatch-cookbook(7)`
 
+
+HTML diff options
+-----------------
+
+The HTML reporter (used for e-mail when ``html: true`` is configured, and for
+the Mailgun reporter by default) can be configured to render a ``diff`` in
+multiple ways:
+
+* ``unified``: Default, escaped HTML rendered as plaintext diff (word diff and
+  unified line diff content is highlighted in color)
+* ``unified-unescaped``: Like ``unified``, but HTML isn't escaped, and shown inline
+  instead (this might give a better preview, but will copy HTML from the page verbatim;
+  before version 2.30 this was the default behavior of ``unified``)
+* ``table``: Render a side-by-side table of the contents using
+  `difflib.HtmlDiff <https://docs.python.org/3/library/difflib.html#difflib.HtmlDiff>`__
+
+The value is configured in the reporter configuration under:
+
+.. code:: yaml
+
+   report:
+     html:
+       diff: unified

@@ -4,7 +4,52 @@ All notable changes to this project will be documented in this file.
 
 The format mostly follows [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
-## UNRELEASED
+## [2.30] -- 2026-12-16
+
+### Added
+
+- New command-line option `--prepare-jobs` to initialize new jobs or jobs without history (#831 by nille02)
+- New reporter: `ntfy` (#854 by fyrk)
+- New boolean `json` option for `url` jobs: serializes `data` as JSON and sets `Content-type: application/json` (contributed in #866 by Louis Sautier)
+- Allow reporters to be specified multiple times (#822 by jamstah)
+- `navigate` jobs now report errors for HTTP error responses by default. Optional `ignore_http_error_codes` can suppress these reported errors. (#868 by trevorshannon)
+- `executable_path` setting for `browser` jobs to use a custom browser executable (by Federico Elia)
+
+### Changed
+
+- Replaced `treat_new_as_changed` job option with `report_new` reporter option (#872 by pabs3)
+- Remove EOL'd Python 3.8, 3.9 and 3.10 (new minimum requirement is Python 3.11), add Python 3.13, 3.14 and 3.15 testing
+- Commands that reference a job by index or url (such as testing filters and modifying jobs) can now also reference by name (#846 by jamstah)
+- Changed unit testing / linting to use `ruff` instead of `pycodestyle`; CI now uses `uv` for dependency installs
+- The XMPP reporter is now marked as deprecated (the release version of `aioxmpp` being incompatible with Python >= 3.13)
+- HTML reporter diff type `unified` mode now escapes HTML by default; use `unified-unescaped` to enable
+  the previous behavior of allowing inline HTML styling to be rendered in the HTML report e-mail
+
+### Fixed
+
+- Fix shell reporter running even when diff is empty (#837, by MarcPer)
+- Filter for gitlab.com tags fixed (#839, by julianuu)
+- Fix `TypeError` when jobs don't have tags (#843 by Maxime Werlen)
+- Fix `ResourceWarning` when running non-reporting commands (#865, reported by Hanno Böck)
+- Fix markdown reporter incorrect diff indicators in non-diff output
+
+### Removed
+
+- Removed unmaintained `Dockerfile`
+- Removed `setup.py`, `setup.cfg` and `requirements.txt` in favor of `pyproject.toml`
+
+## [2.29] -- 2024-10-28
+
+### Added
+
+- New `enabled` option for all jobs. Set to false to disable a job without needing to remove it or comment it out (Requested in #625 by snowman, contributed in #785 by jamstah)
+- Command line options to enable and disable jobs (Requested in #813 by gapato, contributed in #820 by jamstah)
+- New option `ignore_incomplete_reads` (Requested in #725 by wschoot, contributed in #787 by wfrisch)
+- New option `wait_for` in browser jobs (Requested in #763 by yuis-ice, contributed in #810 by jamstah)
+- Added tags to jobs and the ability to select them at the command line (#789 by jamstah)
+- New filter `re.findall` (Requested in #804 by f0sh, contributed in #805 by jamstah)
+- Added tags to jobs and the ability to select them at the command line (#789, #824 by jamstah)
+- New reporter: `gotify` (#823 by franco-righetti)
 
 ### Added
 
@@ -13,12 +58,22 @@ The format mostly follows [Keep a Changelog](http://keepachangelog.com/en/1.0.0/
 ### Changed
 
 - Remove EOL'd Python 3.7 (new minimum requirement is Python 3.8), add Python 3.12 testing
+- Adds optional `reply_to` option for email reporters (#794 by trevorshannon)
+- Replace the dead dependency `appdirs` with `platformdirs` (#811 by Maxime Werlen, #819 via e-dschungel)
+- New concurrency test (#806 by Jamstah)
+- `jobs.yaml` sanity checks now allow the file to be owned by `root` (#828)
 
 ### Fixed
 
+- `email` reporter: Allow multiple recipients for `sendmail` method (#797, by monperrus)
 - Fix documentation for watching Github tags and releases, again (#723)
 - Fix `--test-reporter` command-line option so `separate` configuration option is no longer ignored when sending test notifications (#772, by marunjar)
 - Fix line height and dark mode regression (#774 reported by kongomongo, PRs #777 and #778 by trevorshannon)
+- Fix compatibility with lxml >= 5 which caused the CSS Selector filter to fail (#783 reported by jamesquilty, PR #786 by jamstah)
+- Fix pep8 test to ignore files in the site-packages directory for cases where the venv is in the project directory (#788 by jamstah)
+- Fix HTML diff table rendering for long line lengths (#793 by trevorshannon)
+- Fix IndexError after failed edit (#801 by jwilk)
+- Fix concurrency issue in Python 3.12 by upgrading to minidb 2.0.8 (fixes #779)
 
 ## [2.28] -- 2023-05-03
 

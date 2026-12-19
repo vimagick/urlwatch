@@ -1,6 +1,6 @@
 #
 # This file is part of urlwatch (https://thp.io/2008/urlwatch/).
-# Copyright (c) 2008-2023 Thomas Perl <m@thp.io>
+# Copyright (c) 2008-2026 Thomas Perl <m@thp.io>
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -29,21 +29,22 @@
 
 import asyncio
 import difflib
-import re
 import email.utils
+import functools
+import html
 import itertools
 import logging
+import re
+import subprocess
 import sys
 import time
-import html
-import functools
-import subprocess
+from collections.abc import Mapping
 
 import requests
 
 import urlwatch
-from .mailer import SMTPMailer
-from .mailer import SendmailMailer
+
+from .mailer import SendmailMailer, SMTPMailer
 from .util import TrackSubClasses, chunkstring
 from .xmpp import XMPP
 
@@ -80,14 +81,21 @@ WDIFF_ADDED_RE = r'[{][+].*?[+][}]'
 WDIFF_REMOVED_RE = r'[\[][-].*?[-][]]'
 
 
+def filter_by_tags(job_states, tags):
+    if tags:
+        return [job_state for job_state in job_states if job_state.job.matching_tags(tags)]
+    return job_states
+
+
 class ReporterBase(object, metaclass=TrackSubClasses):
     __subclasses__ = {}
 
-    def __init__(self, report, config, job_states, duration):
+    def __init__(self, report, config, job_states, duration, job_count_total):
         self.report = report
         self.config = config
         self.job_states = job_states
         self.duration = duration
+        self.job_count_total = job_count_total
 
     def get_signature(self):
         return (
@@ -95,9 +103,12 @@ class ReporterBase(object, metaclass=TrackSubClasses):
                                                       version=urlwatch.__version__,
                                                       copyright=urlwatch.__copyright__),
             'Website: {url}'.format(url=urlwatch.__url__),
-            'Support urlwatch development: https://github.com/sponsors/thp',
-            'watched {count} URLs in {duration} seconds'.format(count=len(self.job_states),
-                                                                duration=self.duration.seconds),
+            'Buy me a coffee: https://ko-fi.com/thpx86',
+            'watched {total} URLs in {duration} seconds'.format(
+                total=self.job_count_total,
+                duration=self.duration.seconds),
+            'this report covers {count} URLs'.format(
+                count=len(self.job_states)),
         )
 
     def convert(self, othercls):
@@ -106,7 +117,7 @@ class ReporterBase(object, metaclass=TrackSubClasses):
         else:
             config = {}
 
-        return othercls(self.report, config, self.job_states, self.duration)
+        return othercls(self.report, config, self.job_states, self.duration, self.job_count_total)
 
     @classmethod
     def get_base_config(cls, report):
@@ -123,35 +134,36 @@ class ReporterBase(object, metaclass=TrackSubClasses):
 
     @classmethod
     def submit_one(cls, name, report, job_states, duration):
-        subclass = cls.__subclasses__[name]
-        cfg = report.config['report'].get(name, {'enabled': False})
-        if cfg['enabled']:
-            base_config = subclass.get_base_config(report)
-            if base_config.get('separate', False):
-                for job_state in job_states:
-                    subclass(report, cfg, [job_state], duration).submit()
-            else:
-                subclass(report, cfg, job_states, duration).submit()
-        else:
-            raise ValueError('Reporter not enabled: {name}'.format(name=name))
-
-    @classmethod
-    def submit_all(cls, report, job_states, duration):
         any_enabled = False
-        for name, subclass in cls.__subclasses__.items():
-            cfg = report.config['report'].get(name, {})
+        subclass = cls.__subclasses__[name]
+        cfgs = report.config['report'].get(name, {'enabled': False})
+        if isinstance(cfgs, Mapping):
+            cfgs = [cfgs]
+
+        for cfg in cfgs:
             if cfg.get('enabled', False):
                 any_enabled = True
                 logger.info('Submitting with %s (%r)', name, subclass)
                 base_config = subclass.get_base_config(report)
+                matching_job_states = filter_by_tags(job_states, cfg.get("tags"))
                 if base_config.get('separate', False):
-                    for job_state in job_states:
-                        subclass(report, cfg, [job_state], duration).submit()
+                    for job_state in matching_job_states:
+                        subclass(report, cfg, [job_state], duration, len(job_states)).submit()
+                        job_state.reported_count = job_state.reported_count + 1
                 else:
-                    subclass(report, cfg, job_states, duration).submit()
+                    subclass(report, cfg, matching_job_states, duration, len(job_states)).submit()
+                    for job_state in matching_job_states:
+                        job_state.reported_count += 1
 
-        if not any_enabled:
-            logger.warning('No reporters enabled.')
+        return any_enabled
+
+    @classmethod
+    def submit_all(cls, report, job_states, duration):
+        any_enabled = False
+        for name in cls.__subclasses__:
+            any_enabled |= ReporterBase.submit_one(name, report, job_states, duration)
+
+        return any_enabled
 
     def submit(self):
         raise NotImplementedError()
@@ -201,6 +213,7 @@ class HtmlReporter(ReporterBase):
                 td.diff_header, td.diff_next { color: #6e7781; background-color: #f5f5f5; text-align: right; vertical-align: top; }
                 table { font-family: monospace; line-height: 1.5em; }
                 td, th { padding: 0 0.5em; }
+                td[nowrap] { width: 50%; vertical-align: top; white-space: normal; word-break: break-word; }
                 h2 span.verb { color: #888; }
                 @media (prefers-color-scheme: dark) {
                     body { background-color: #121212; color: #fff; }
@@ -231,7 +244,7 @@ class HtmlReporter(ReporterBase):
                                          location=job.get_location(),
                                          pretty_name=job.pretty_name())
 
-            content = self._format_content(job_state, cfg['diff'])
+            content = self._format_content(job_state, cfg['diff'], cfg['report_new'])
             if content is not None:
                 yield content
 
@@ -245,22 +258,29 @@ class HtmlReporter(ReporterBase):
         </html>
         """)
 
-    def _diff_to_html(self, unified_diff):
+    def _diff_to_html(self, unified_diff, *, escape_html=False):
         result = unified_diff
         diff_mapping = {'+': 'unified_add', '-': 'unified_sub'}
 
-        result = re.sub(r'^([-+]).*$', lambda x: '<span class="' + diff_mapping[x.group(1)] + '">' + x.group(0) + '</span>', result, flags=re.MULTILINE)
-        result = re.sub(WDIFF_ADDED_RE, lambda x: '<span class="diff_add">' + x.group(0) + '</span>', result, flags=re.MULTILINE + re.DOTALL)
-        result = re.sub(WDIFF_REMOVED_RE, lambda x: '<span class="diff_sub">' + x.group(0) + '</span>', result, flags=re.MULTILINE + re.DOTALL)
+        wrap = '<span class="{style}">{line}</span>'
+        if escape_html:
+            wrap = SafeHtml(wrap)
+
+        result = re.sub(r'^([-+]).*$', lambda x: wrap.format(line=x.group(0), style=diff_mapping[x.group(1)]), result, flags=re.MULTILINE)
+        result = re.sub(WDIFF_ADDED_RE, lambda x: wrap.format(line=x.group(0), style="diff_add"), result, flags=re.MULTILINE + re.DOTALL)
+        result = re.sub(WDIFF_REMOVED_RE, lambda x: wrap.format(line=x.group(0), style="diff_sub"), result, flags=re.MULTILINE + re.DOTALL)
 
         return str(SafeHtml('<span class="unified_nor">' + result + '</span>')).splitlines()
 
-    def _format_content(self, job_state, difftype):
+    def _format_content(self, job_state, difftype, report_new):
         if job_state.verb == 'error':
             return SafeHtml('<pre style="text-color: red;">{error}</pre>').format(error=job_state.traceback.strip())
 
         if job_state.verb == 'unchanged':
             return SafeHtml('<pre>{old_data}</pre>').format(old_data=job_state.old_data)
+
+        if job_state.is_new() and report_new:
+            return SafeHtml('<pre>{new_data}</pre>').format(new_data=job_state.new_data)
 
         if job_state.old_data in (None, job_state.new_data):
             return SafeHtml('...')
@@ -272,10 +292,10 @@ class HtmlReporter(ReporterBase):
             return SafeHtml(html_diff.make_table(job_state.old_data.splitlines(keepends=True),
                                                  job_state.new_data.splitlines(keepends=True),
                                                  timestamp_old, timestamp_new, True, 3))
-        elif difftype == 'unified':
+        elif difftype in ('unified', 'unified-unescaped'):
             return ''.join((
                 '<pre>',
-                '\n'.join(self._diff_to_html(job_state.get_diff())),
+                '\n'.join(self._diff_to_html(job_state.get_diff(), escape_html=(difftype == 'unified'))),
                 '</pre>',
             ))
         else:
@@ -291,6 +311,7 @@ class TextReporter(ReporterBase):
         line_length = cfg['line_length']
         show_details = cfg['details']
         show_footer = cfg['footer']
+        report_new = cfg['report_new']
 
         if cfg['minimal']:
             for job_state in self.report.get_filtered_job_states(self.job_states):
@@ -304,7 +325,7 @@ class TextReporter(ReporterBase):
         summary = []
         details = []
         for job_state in self.report.get_filtered_job_states(self.job_states):
-            summary_part, details_part = self._format_output(job_state, line_length)
+            summary_part, details_part = self._format_output(job_state, line_length, report_new)
             summary.extend(summary_part)
             details.extend(details_part)
 
@@ -312,7 +333,7 @@ class TextReporter(ReporterBase):
             sep = (line_length * '=') or None
             yield from (part for part in itertools.chain(
                 (sep,),
-                ('%02d. %s' % (idx + 1, line) for idx, line in enumerate(summary)),
+                ('%02d. %s' % (idx, line) for idx, line in enumerate(summary, 1)),
                 (sep, ''),
             ) if part is not None)
 
@@ -323,19 +344,22 @@ class TextReporter(ReporterBase):
             yield '-- '
             yield from self.get_signature()
 
-    def _format_content(self, job_state):
+    def _format_content(self, job_state, report_new):
         if job_state.verb == 'error':
             return job_state.traceback.strip()
 
         if job_state.verb == 'unchanged':
             return job_state.old_data
 
+        if job_state.is_new() and report_new:
+            return job_state.new_data
+
         if job_state.old_data in (None, job_state.new_data):
             return None
 
         return job_state.get_diff()
 
-    def _format_output(self, job_state, line_length):
+    def _format_output(self, job_state, line_length, report_new):
         summary_part = []
         details_part = []
 
@@ -346,7 +370,7 @@ class TextReporter(ReporterBase):
 
         pretty_summary = ': '.join((job_state.verb.upper(), pretty_name))
         summary = ': '.join((job_state.verb.upper(), location))
-        content = self._format_content(job_state)
+        content = self._format_content(job_state, report_new)
 
         summary_part.append(pretty_summary)
 
@@ -455,12 +479,13 @@ class EMailReporter(TextReporter):
         else:
             logger.error('Invalid entry for method {method}'.format(method=self.config['method']))
 
+        reply_to = self.config.get('reply_to', '')
         if self.config['html']:
             body_html = '\n'.join(self.convert(HtmlReporter).submit())
 
-            msg = mailer.msg_html(self.config['from'], self.config['to'], subject, body_text, body_html)
+            msg = mailer.msg_html(self.config['from'], self.config['to'], reply_to, subject, body_text, body_html)
         else:
-            msg = mailer.msg_plain(self.config['from'], self.config['to'], subject, body_text)
+            msg = mailer.msg_plain(self.config['from'], self.config['to'], reply_to, subject, body_text)
 
         mailer.send(msg)
 
@@ -475,7 +500,7 @@ class IFTTTReport(TextReporter):
         for job_state in self.report.get_filtered_job_states(self.job_states):
             pretty_name = job_state.job.pretty_name()
             location = job_state.job.get_location()
-            result = requests.post(webhook_url, json={
+            requests.post(webhook_url, json={
                 'value1': job_state.verb,
                 'value2': pretty_name,
                 'value3': location,
@@ -811,6 +836,10 @@ class DiscordReporter(TextReporter):
         return result
 
 
+class Diff(str):
+    pass
+
+
 class MarkdownReporter(ReporterBase):
 
     __kind__ = 'markdown'
@@ -819,6 +848,7 @@ class MarkdownReporter(ReporterBase):
         cfg = self.get_base_config(self.report)
         show_details = cfg['details']
         show_footer = cfg['footer']
+        report_new = cfg['report_new']
 
         if cfg['minimal']:
             for job_state in self.report.get_filtered_job_states(self.job_states):
@@ -832,7 +862,7 @@ class MarkdownReporter(ReporterBase):
         summary = []
         details = []
         for job_state in self.report.get_filtered_job_states(self.job_states):
-            summary_part, details_part = self._format_output(job_state)
+            summary_part, details_part = self._format_output(job_state, report_new)
             summary.extend(summary_part)
             details.extend(details_part)
 
@@ -881,7 +911,7 @@ class MarkdownReporter(ReporterBase):
         # The footer/summary lengths are the sum of the length of their parts
         # plus the space taken up by newlines.
         if summary:
-            summary = ['%d. %s' % (idx + 1, line) for idx, line in enumerate(summary)]
+            summary = ['%d. %s' % (idx, line) for idx, line in enumerate(summary, 1)]
             summary_len = sum(len(part) for part in summary) + len(summary) - 1
         else:
             summary_len = 0
@@ -951,14 +981,22 @@ class MarkdownReporter(ReporterBase):
 
     @staticmethod
     def _format_details_body(s, max_length):
-        wrapper_length = len("```diff\n\n```")
-
-        # Message to print when the diff is too long.
-        trim_message = "*diff trimmed*"
-        trim_message_length = len(trim_message)
+        # trim_message is printed when the diff is too long.
+        if isinstance(s, Diff):
+            wrapper = "```diff\n{}\n```"
+            wrapper_length = len("```diff\n\n```")
+            wrapper_trimmed = "{}\n```diff\n{}\n```"
+            trim_message = "*diff trimmed*"
+            trim_message_length = len(trim_message)
+        else:
+            wrapper = "```\n{}\n```"
+            wrapper_length = len("```\n\n```")
+            wrapper_trimmed = "{}\n```\n{}\n```"
+            trim_message = "*trimmed*"
+            trim_message_length = len(trim_message)
 
         if max_length is None or len(s) + wrapper_length <= max_length:
-            return False, "```diff\n{}\n```".format(s)
+            return False, wrapper.format(s)
         else:
             target_max_length = max_length - trim_message_length - wrapper_length
             pos = s.rfind("\n", 0, target_max_length)
@@ -970,21 +1008,24 @@ class MarkdownReporter(ReporterBase):
                 # Multiple lines, cut off extra lines.
                 s = s[0:pos]
 
-            return True, "{}\n```diff\n{}\n```".format(trim_message, s)
+            return True, wrapper_trimmed.format(trim_message, s)
 
-    def _format_content(self, job_state):
+    def _format_content(self, job_state, report_new):
         if job_state.verb == 'error':
             return job_state.traceback.strip()
 
         if job_state.verb == 'unchanged':
             return job_state.old_data
 
+        if job_state.is_new() and report_new:
+            return job_state.new_data
+
         if job_state.old_data in (None, job_state.new_data):
             return None
 
-        return job_state.get_diff()
+        return Diff(job_state.get_diff())
 
-    def _format_output(self, job_state):
+    def _format_output(self, job_state, report_new):
         summary_part = []
         details_part = []
 
@@ -995,7 +1036,7 @@ class MarkdownReporter(ReporterBase):
 
         pretty_summary = ': '.join((job_state.verb.upper(), pretty_name))
         summary = ': '.join((job_state.verb.upper(), location))
-        content = self._format_content(job_state)
+        content = self._format_content(job_state, report_new)
 
         summary_part.append(pretty_summary)
 
@@ -1134,11 +1175,13 @@ class ShellReporter(TextReporter):
     __kind__ = 'shell'
 
     def submit(self):
-        text = '\n'.join(super().submit()) + '\n'
+        text = '\n'.join(super().submit())
 
         if not text:
             logger.debug('Not calling shell reporter (no changes)')
             return
+
+        text = text + '\n'
 
         cmd = self.config['command']
 
@@ -1155,3 +1198,71 @@ class ShellReporter(TextReporter):
         exitcode = process.wait()
         if exitcode != 0:
             logger.error('Shell reporter {} exited with {}'.format(cmd, exitcode))
+
+
+class GotifyReporter(MarkdownReporter):
+    """Send a message to a gotify server"""
+    MAX_LENGTH = 16 * 1024
+
+    __kind__ = 'gotify'
+
+    def submit(self):
+        body_markdown = '\n'.join(super().submit(self.MAX_LENGTH))
+        if not body_markdown:
+            logger.debug('Not sending message to gotify server (no changes)')
+            return
+
+        server_url = self.config['server_url']
+        url = f'{server_url}/message'
+
+        token = self.config['token']
+        headers = {'Authorization': f'Bearer {token}'}
+
+        requests.post(url, headers=headers, json={
+            "extras": {
+                "client::display": {
+                    "contentType": "text/markdown",
+                },
+            },
+            'message': body_markdown,
+            'priority': self.config['priority'],
+            'title': self.config['title'],
+        })
+
+
+class NtfyReporter(TextReporter):
+    """Send messages to a ntfy server"""
+
+    __kind__ = 'ntfy'
+
+    def submit(self):
+        topic_url = self.config['topic_url']
+        headers = {}
+        config_priorities = self.config.get("priorities", {})
+        if priority := config_priorities.get("default"):
+            headers['Priority'] = priority
+        if authorization := self.config.get('authorization'):
+            headers['Authorization'] = authorization
+
+        for job_state in self.report.get_filtered_job_states(self.job_states):
+            title = f'urlwatch {job_state.verb.upper()}: {job_state.job.pretty_name()}'
+            content = self._format_content(job_state)
+            # requests does not handle utf-8-encoded strings in
+            # headers properly, so they are encoded beforehand
+            job_headers = {
+                **headers,
+                'Title': title.encode('utf-8'),
+            }
+            if priority := config_priorities.get(job_state.verb):
+                job_headers["Priority"] = priority
+            if job_state.job.location_is_url():
+                job_headers['Actions'] = f'view, Open URL, "{job_state.job.get_location()}", clear=true'.encode('utf-8')
+            try:
+                r = requests.post(
+                    topic_url,
+                    headers=job_headers,
+                    data=content.encode(encoding='utf-8') if content is not None else None,
+                )
+                r.raise_for_status()
+            except Exception:  # catch any error so other job states aren't affected if publishing fails
+                logger.exception(f"Failed to publish to ntfy topic '{topic_url}'")

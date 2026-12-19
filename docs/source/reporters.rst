@@ -51,6 +51,34 @@ If the notification does not work, check your configuration and/or add
 the ``--verbose`` command-line option to show detailed debug logs.
 
 
+Common options
+--------------
+
+The following configuration options can be applied to any reporter:
+
+* ``enabled``: Disable or enable a reporter
+* ``tags``: A list of tags that will be selected by this reporter
+
+Configuring multiple reporters of the same type
+-----------------------------------------------
+
+You can configure one reporter type to run multiple times by using a list of
+reporter configurations instead of a single reporter configuration in the
+config file. You can select the jobs for each reporter by using tags.
+
+For example:
+
+.. code:: yaml
+
+   slack:
+     - webhook_url: 'https://hooks.slack.com/services/AAAAAAAAAA/BBBBBBBBBB/CCCCCCCCCCCCCCCCCCCCCC'
+       tags: ["personal"]
+       enabled: true
+     - webhook_url: 'https://hooks.slack.com/services/XXXXXXXXXX/YYYYYYYYYY/ZZZZZZZZZZZZZZZZZZZZZZ'
+       tags: ["team"]
+       enabled: true
+
+
 Built-in reporters
 ------------------
 
@@ -61,7 +89,9 @@ The list of built-in reporters can be retrieved using::
 At the moment, the following reporters are built-in:
 
 - **discord**: Send a message to a Discord channel
-- **email**: Send summary via e-mail / SMTP
+- **email**: Send summary via e-mail / SMTP / sendmail
+- **gotify**: Send a message to a gotify server
+- **ntfy**: Send messages to a ntfy server
 - **ifttt**: Send summary via IFTTT
 - **mailgun**: Send e-mail via the Mailgun service
 - **matrix**: Send a message to a room using the Matrix protocol
@@ -78,6 +108,16 @@ At the moment, the following reporters are built-in:
 .. To convert the "urlwatch --features" output, use:
    sed -e 's/^  \* \(.*\) - \(.*\)$/- **\1**: \2/'
 
+NEW jobs
+--------
+
+For reporters that display a diff, setting the ``report_new`` option to ``true``,
+in the reporter configuration, they display the new data instead of nothing,
+when reporting the output of the first/initial job result.
+
+This currently includes the ``text``, ``markdown`` and ``html`` reporters.
+
+All of the reporters that use the output of these reporters will be affected.
 
 Pushover
 --------
@@ -210,6 +250,57 @@ Embedded content might be easier to read and identify individual reports. Subjec
 
 When `colored` is true reports will be embedded in code section (with diff syntax) to enable colors.
 
+Gotify
+------
+
+[Gotify](https://gotify.net/) is a server for sending and receiving messages in real-time through WebSockets.
+
+To push notifications to a gotify server you need an application token.
+
+You can create one for urlwatch like so:
+
+1. Log into your gotify server's Web-UI.
+2. Navigate to the “APPS” tab.
+3. Click on the “CREATE APPLICATION” button.
+4. Fill out the fields and press “CREATE”.
+5. Click on the eye icon of the newly created entry and copy the token.
+
+Here is a sample configuration:
+
+.. code:: yaml
+
+   gotify:
+     enabled: true
+     priority: 4
+     server_url: "http://127.0.0.1:8090"
+     title: null
+     token: "Aa1yyikLFjEm35A"
+
+ntfy
+----
+
+[ntfy](https://ntfy.sh) is a server for sending and receiving notifications via HTTP.
+
+To configure it, you need to provide the topic URL that reports should be sent to.
+
+If the ntfy server requires authentication to publish to the topic, you need to supply an appropriate value for the `Authorization` header, as described in [the ntfy documentation](https://docs.ntfy.sh/publish/#authentication).
+
+ntfy supports assigning a priority to a message. You can specify a default priority for messages sent by urlwatch as well as individual priorities for `changed` or `new` URLs and ones with an `error`. Names for the different priorities are listed in [the ntfy documentation](https://docs.ntfy.sh/publish/#message-priority).
+
+Here is a sample configuration:
+
+.. code:: yaml
+
+   ntfy:
+     enabled: true
+     topic_url: "https://ntfy.sh/urlwatch"
+     authorization: "Basic ..."
+     priorities:
+       default: default
+       new: low
+       changed: max
+       error: high
+
 IFTTT
 -----
 
@@ -290,6 +381,21 @@ public Matrix room, as the messages quickly become noisy:
      minimal: true
      enabled: true
 
+E-Mail via sendmail
+---------------------
+
+You can send email via the system's ``sendmail`` command provided by the MTA. You need to set ``method: sendmail`` in the config file:
+
+.. code:: yaml
+
+    report:
+      email:
+        enabled: true
+        from: 'postmaster@example.com'
+        to: 'recipient@bar.com'
+        method: sendmail
+
+
 E-Mail via GMail SMTP
 ---------------------
 
@@ -364,7 +470,7 @@ The ``insecure_password`` key will be preferred over the data stored in
 the keyring. Please note that as the name says, storing the password as
 plaintext in the configuration is insecure and bad practice, but for an
 e-mail account that’s only dedicated for sending mails this might be a
-way. **Never ever use this with your your primary e-mail account!**
+way. **Never ever use this with your primary e-mail account!**
 Seriously! Create a throw-away GMail (or other) account just for sending
 out those e-mails or use local ``sendmail`` with a mail server
 configured instead of relying on SMTP and password auth.

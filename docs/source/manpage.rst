@@ -11,10 +11,16 @@ urlwatch [options] [JOB ...]
 Description
 -----------
 
-urlwatch is intended to help you watch changes in webpages and get
-notified (via e-mail, in your terminal or through various third party
-services) of any changes. The change notification will include the URL
-that has changed and a unified diff of what has changed.
+urlwatch monitors changes in webpages for you.
+
+It can notify you of changes via various methods like e-mail,
+push notifications, messengers, chats and web hooks.
+
+The change notification will include the URL that has
+changed and a summary (unified diff) of what has changed.
+
+Pages can be filtered before and after comparing to only
+watch the parts of web pages you are interested in.
 
 See :manpage:`urlwatch-intro(7)` for a quick start guide and tutorial,
 and :manpage:`urlwatch-cookbook(7)` for usage recipes and tricks.
@@ -23,12 +29,16 @@ This manpage describes the CLI tool.
 
 positional arguments:
    JOB
-          index of job(s) to run, as numbered according to the --list command.
-          If none are specified, then all jobs will be run.
+          indexes or tags of job(s) to run.
+          If --tags is set, each JOB is a tag,
+          if not, each JOB is an index numbered according to the --list command.
 
 optional arguments:
    -h, --help
           show this help message and exit
+
+   --tags
+          use tags instead of indexes to select jobs to run
 
    --version
           show program's version number and exit
@@ -70,16 +80,22 @@ job list management:
           add job (key1=value1,key2=value2,...)
 
    --delete JOB
-          delete job by location or index
+          delete job by name, location or index
+
+   --enable JOB
+          enable job by name, location or index
+
+   --disable JOB
+          delete job by name, location or index
 
    --change_location JOB NEW_LOCATION
-          change the location of an existing job by location or index
+          change the location of an existing job by name, location or index
 
    --test-filter JOB
-          test filter output of job by location or index
+          test filter output of job by name, location or index
 
    --test-diff-filter JOB
-          test diff filter output of job by location or index (needs at least 2 snapshots)
+          test diff filter output of job by name, location or index (needs at least 2 snapshots)
 
    --dump-history JOB
           dump historical cached data for a job

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 #
 # This file is part of urlwatch (https://thp.io/2008/urlwatch/).
-# Copyright (c) 2008-2023 Thomas Perl <m@thp.io>
+# Copyright (c) 2008-2026 Thomas Perl <m@thp.io>
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -29,15 +29,15 @@
 
 
 import datetime
-import logging
-import time
-import traceback
-import tempfile
 import difflib
+import email.utils
+import logging
 import os
 import shlex
 import subprocess
-import email.utils
+import tempfile
+import time
+import traceback
 
 from .filters import FilterBase
 from .jobs import NotModifiedError
@@ -57,6 +57,7 @@ class JobState(object):
         self.timestamp = None
         self.current_timestamp = None
         self.exception = None
+        self.reported_count = 0
         self.traceback = None
         self.tries = 0
         self.etag = None
@@ -76,7 +77,7 @@ class JobState(object):
     def __exit__(self, exc_type, exc_value, traceback):
         try:
             self.job.main_thread_exit()
-        except Exception as ex:
+        except Exception:
             # We don't want exceptions from releasing resources to override job run results
             logger.warning('Exception while releasing resources for job: %r', self.job, exc_info=True)
 
@@ -105,11 +106,6 @@ class JobState(object):
             try:
                 self.load()
 
-                if self.old_data is None and getattr(self.job, 'treat_new_as_changed', False):
-                    # Force creation of a diff for "NEW"ly found items by pretending we had an empty page before
-                    self.old_data = ''
-                    self.timestamp = None
-
                 data = self.job.retrieve(self)
 
                 # Apply automatic filters first
@@ -125,7 +121,7 @@ class JobState(object):
                 # job has a chance to format and ignore its error
                 self.exception = e
                 self.traceback = self.job.format_error(e, traceback.format_exc())
-                self.error_ignored = self.job.ignore_error(e)
+                self.error_ignored = self.job.should_ignore_error(e)
                 if not (self.error_ignored or isinstance(e, NotModifiedError)):
                     self.tries += 1
                     logger.debug('Increasing number of tries to %i for %s', self.tries, self.job)
@@ -172,6 +168,13 @@ class JobState(object):
                                               self.new_data.splitlines(),
                                               '@', '@', timestamp_old, timestamp_new, lineterm=''))
 
+    def is_new(self):
+        return (
+            self.verb == 'new'
+            and self.old_data is None
+            and self.new_data is not None
+        )
+
 
 class Report(object):
     def __init__(self, urlwatch_config):
@@ -213,11 +216,9 @@ class Report(object):
     def finish(self):
         end = datetime.datetime.now()
         duration = (end - self.start)
-
-        ReporterBase.submit_all(self, self.job_states, duration)
+        self.reporters_enabled = ReporterBase.submit_all(self, self.job_states, duration)
 
     def finish_one(self, name):
         end = datetime.datetime.now()
         duration = (end - self.start)
-
-        ReporterBase.submit_one(name, self, self.job_states, duration)
+        self.reporters_enabled = ReporterBase.submit_one(name, self, self.job_states, duration)

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 #
 # This file is part of urlwatch (https://thp.io/2008/urlwatch/).
-# Copyright (c) 2008-2023 Thomas Perl <m@thp.io>
+# Copyright (c) 2008-2026 Thomas Perl <m@thp.io>
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -28,20 +28,21 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
+import datetime
 import logging
 import os
 import shutil
 import sys
-import requests
 import traceback
-import datetime
+
+import requests
 
 from .filters import FilterBase
 from .handler import JobState, Report
 from .jobs import JobBase, UrlJob
+from .mailer import have_password, set_password
 from .reporters import ReporterBase
 from .util import atomic_rename, edit_file, import_module_from_source
-from .mailer import set_password, have_password
 from .xmpp import xmpp_have_password, xmpp_set_password
 
 logger = logging.getLogger(__name__)
@@ -94,40 +95,51 @@ class UrlwatchCommand:
         print()
         return 0
 
-    def list_urls(self):
-        for idx, job in enumerate(self.urlwatcher.jobs):
-            if self.urlwatch_config.verbose:
-                print('%d: %s' % (idx + 1, repr(job)))
+    def _pretty_print_job(self, idx, job):
+        prefix = f"{idx}: " if idx else ""
+        if self.urlwatch_config.verbose:
+            print('%s%s' % (prefix, repr(job)))
+        else:
+            pretty_name = job.pretty_name()
+            location = job.get_location()
+            if pretty_name != location:
+                print('%s%s ( %s )' % (prefix, pretty_name, location))
             else:
-                pretty_name = job.pretty_name()
-                location = job.get_location()
-                if pretty_name != location:
-                    print('%d: %s ( %s )' % (idx + 1, pretty_name, location))
-                else:
-                    print('%d: %s' % (idx + 1, pretty_name))
+                print('%s%s' % (prefix, pretty_name))
+
+    def list_urls(self):
+        for idx, job in enumerate(self.urlwatcher.jobs, 1):
+            self._pretty_print_job(idx, job)
         return 0
 
-    def _find_job(self, query):
+    def _find_jobs(self, query):
         try:
             index = int(query)
             if index <= 0:
-                return None
+                return
             try:
-                return self.urlwatcher.jobs[index - 1]
+                yield self.urlwatcher.jobs[index - 1]
             except IndexError:
-                return None
+                return
         except ValueError:
-            return next((job for job in self.urlwatcher.jobs if job.get_location() == query), None)
+            for job in self.urlwatcher.jobs:
+                if query in (job.get_location(), job.name):
+                    yield job
 
-    def _get_job(self, id):
-        job = self._find_job(id)
-        if job is None:
+    def _get_single_job(self, id):
+        jobs = list(self._find_jobs(id))
+        if not jobs:
             print('Not found: {!r}'.format(id))
             raise SystemExit(1)
-        return job.with_defaults(self.urlwatcher.config_storage.config)
+        if len(jobs) > 1:
+            print('Matched multiple jobs: {!r}'.format(id))
+            for job in jobs:
+                self._pretty_print_job(None, job)
+            raise SystemExit(1)
+        return jobs[0].with_defaults(self.urlwatcher.config_storage.config)
 
     def test_filter(self, id):
-        job = self._get_job(id)
+        job = self._get_single_job(id)
 
         if isinstance(job, UrlJob):
             # Force re-retrieval of job, as we're testing filters
@@ -142,8 +154,21 @@ class UrlwatchCommand:
         # (ignore_cached) and we do not want to store the newly-retrieved data yet (filter testing)
         return 0
 
+    def prepare_jobs(self):
+        new_jobs = set()
+        for idx, job in enumerate(self.urlwatcher.jobs):
+            has_history = self.urlwatcher.cache_storage.has_history_data(job.get_guid())
+            if not has_history:
+                logger.info('Add Job: %s', job.pretty_name())
+                new_jobs.add(idx + 1)
+        if not new_jobs and not self.urlwatch_config.idx_set:
+            return 0
+        self.urlwatch_config.idx_set = self.urlwatch_config.idx_set.union(new_jobs)
+        self.urlwatcher.run_jobs()
+        self.urlwatcher.close()
+
     def _resolve_job_history(self, id, max_entries=10):
-        job = self._get_job(id)
+        job = self._get_single_job(id)
 
         history_data = self.urlwatcher.cache_storage.get_history_data(job.get_guid(), max_entries)
         history_data = sorted(history_data.items(), key=lambda kv: kv[1])
@@ -152,11 +177,6 @@ class UrlwatchCommand:
 
     def test_diff_filter(self, id):
         job, history_data = self._resolve_job_history(id)
-
-        if len(history_data) and getattr(job, 'treat_new_as_changed', False):
-            # Insert empty history entry, so first snapshot is diffed against the empty string
-            _, first_timestamp = history_data[0]
-            history_data.insert(0, ('', first_timestamp))
 
         if len(history_data) < 2:
             print('Not enough historic data available (need at least 2 different snapshots)')
@@ -191,13 +211,19 @@ class UrlwatchCommand:
     def modify_urls(self):
         save = True
         if self.urlwatch_config.delete is not None:
-            job = self._find_job(self.urlwatch_config.delete)
-            if job is not None:
-                self.urlwatcher.jobs.remove(job)
-                print('Removed %r' % (job,))
-            else:
-                print('Not found: %r' % (self.urlwatch_config.delete,))
-                save = False
+            job = self._get_single_job(self.urlwatch_config.delete)
+            self.urlwatcher.jobs.remove(job)
+            print('Removed %r' % (job,))
+
+        if self.urlwatch_config.enable is not None:
+            job = self._get_single_job(self.urlwatch_config.enable)
+            job.enabled = True
+            print(f'Enabled {job!r}')
+
+        if self.urlwatch_config.disable is not None:
+            job = self._get_single_job(self.urlwatch_config.disable)
+            job.enabled = False
+            print(f'Disabled {job!r}')
 
         if self.urlwatch_config.add is not None:
             # Allow multiple specifications of filter=, so that multiple filters can be specified on the CLI
@@ -220,22 +246,18 @@ class UrlwatchCommand:
                       'Delete the existing job or choose a different value.')
                 save = False
             else:
-                job = self._find_job(self.urlwatch_config.change_location[0])
-                if job is not None:
-                    # Update the job's location (which will also update the
-                    # guid) and move any history in the cache over to the job's
-                    # updated guid.
-                    print(f'Moving location of {job!r} to "{new_loc}"')
-                    old_guid = job.get_guid()
-                    old_loc = job.get_location()
-                    job.set_base_location(new_loc)
-                    num_moved = self.urlwatcher.cache_storage.move(
-                        old_guid, job.get_guid())
-                    if num_moved:
-                        print(f'Moved {num_moved} snapshots of "{old_loc}" to "{new_loc}"')
-                else:
-                    print(f'Not found: {self.urlwatch_config.change_location[0]}')
-                    save = False
+                job = self._get_single_job(self.urlwatch_config.change_location[0])
+                # Update the job's location (which will also update the
+                # guid) and move any history in the cache over to the job's
+                # updated guid.
+                print(f'Moving location of {job!r} to "{new_loc}"')
+                old_guid = job.get_guid()
+                old_loc = job.get_location()
+                job.set_base_location(new_loc)
+                num_moved = self.urlwatcher.cache_storage.move(
+                    old_guid, job.get_guid())
+                if num_moved:
+                    print(f'Moved {num_moved} snapshots of "{old_loc}" to "{new_loc}"')
 
         if save:
             self.urlwatcher.urls_storage.save(self.urlwatcher.jobs)
@@ -256,12 +278,16 @@ class UrlwatchCommand:
             sys.exit(self.test_filter(self.urlwatch_config.test_filter))
         if self.urlwatch_config.test_diff_filter:
             sys.exit(self.test_diff_filter(self.urlwatch_config.test_diff_filter))
+        if self.urlwatch_config.prepare_jobs:
+            sys.exit(self.prepare_jobs())
         if self.urlwatch_config.dump_history:
             sys.exit(self.dump_history(self.urlwatch_config.dump_history))
         if self.urlwatch_config.list:
             sys.exit(self.list_urls())
         if (self.urlwatch_config.add is not None
                 or self.urlwatch_config.delete is not None
+                or self.urlwatch_config.enable is not None
+                or self.urlwatch_config.disable is not None
                 or self.urlwatch_config.change_location is not None):
             sys.exit(self.modify_urls())
 
@@ -362,6 +388,9 @@ class UrlwatchCommand:
 
         report.finish_one(name)
 
+        if not report.reporters_enabled:
+            raise ValueError(f'Reporter not enabled: {name}')
+
         sys.exit(0)
 
     def check_smtp_login(self):
@@ -450,11 +479,13 @@ class UrlwatchCommand:
             sys.exit(0)
 
     def run(self):
-        self.check_edit_config()
-        self.check_smtp_login()
-        self.check_telegram_chats()
-        self.check_xmpp_login()
-        self.check_test_reporter()
-        self.handle_actions()
-        self.urlwatcher.run_jobs()
-        self.urlwatcher.close()
+        try:
+            self.check_edit_config()
+            self.check_smtp_login()
+            self.check_telegram_chats()
+            self.check_xmpp_login()
+            self.check_test_reporter()
+            self.handle_actions()
+            self.urlwatcher.run_jobs()
+        finally:
+            self.urlwatcher.close()

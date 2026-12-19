@@ -49,6 +49,7 @@ Job-specific optional keys:
 - ``cookies``: Cookies to send with the request (see :ref:`advanced_topics`)
 - ``method``: HTTP method to use (default: ``GET``)
 - ``data``: HTTP POST/PUT data
+- ``json``: If ``true``, serialize ``data`` as JSON and set ``Content-type`` to ``application/json`` (default: ``false``)
 - ``ssl_no_verify``: Do not verify SSL certificates (true/false)
 - ``ignore_cached``: Do not use cache control (ETag/Last-Modified) values (true/false)
 - ``http_proxy``: Proxy server to use for HTTP requests (might be http:// or socks5://)
@@ -60,6 +61,7 @@ Job-specific optional keys:
 - ``ignore_http_error_codes``: List of HTTP errors to ignore (see :ref:`advanced_topics`)
 - ``ignore_timeout_errors``: Do not report errors when the timeout is hit
 - ``ignore_too_many_redirects``: Ignore redirect loops (see :ref:`advanced_topics`)
+- ``ignore_incomplete_reads``: Ignore incomplete HTTP responses (see :ref:`advanced_topics`)
 
 (Note: ``url`` implies ``kind: url``)
 
@@ -89,9 +91,15 @@ Job-specific optional keys:
 
 - ``wait_until``: Either ``load``, ``domcontentloaded``, ``networkidle``, or
   ``commit`` (see :ref:`advanced_topics`)
+- ``wait_for``: A CSS or XPath selector based on the
+  _`Playwright Locator`: https://playwright.dev/python/docs/locators#locate-by-css-or-xpath
+  spec. The job will wait for the default timeout of 30 seconds.
 - ``useragent``: ``User-Agent`` header used for requests (otherwise browser default is used)
 - ``browser``:  Either ``chromium``, ``chrome``, ``chrome-beta``, ``msedge``,
   ``msedge-beta``, ``msedge-dev``, ``firefox``, ``webkit`` (must be installed with ``playwright install``)
+- ``executable_path``: Path to a custom browser executable to launch instead of the
+  bundled Playwright build (for example a specific Firefox build); combine with ``browser``
+- ``ignore_http_error_codes``: List of HTTP errors to ignore (see :ref:`advanced_topics`)
 
 Because this job uses Playwright_ to
 render the page in a headless browser instance, it uses massively more resources
@@ -168,14 +176,15 @@ Optional keys for all job types
 -------------------------------
 
 - ``name``: Human-readable name/label of the job
+- ``tags``: Array of tags, or a single tag as a string
 - ``filter``: :doc:`filters` (if any) to apply to the output (can be tested with ``--test-filter``)
-- ``max_tries``: Number of times to retry fetching the resource
+- ``max_tries``: After this many sequential failed runs, the error will be reported rather than ignored
 - ``diff_tool``: Command to a custom tool for generating diff text
 - ``diff_filter``: :doc:`filters` (if any) to apply to the diff result (can be tested with ``--test-diff-filter``)
-- ``treat_new_as_changed``: Will treat jobs that don't have any historic data as ``CHANGED`` instead of ``NEW`` (and create a diff for new jobs)
 - ``compared_versions``: Number of versions to compare for similarity
 - ``kind`` (redundant): Either ``url``, ``shell`` or ``browser``.  Automatically derived from the unique key (``url``, ``command`` or ``navigate``) of the job type
 - ``user_visible_url``: Different URL to show in reports (e.g. when watched URL is a REST API URL, and you want to show a webpage)
+- ``enabled``: Can be set to false to disable an individual job (default is ``true``)
 
 
 Setting keys for all jobs at once
